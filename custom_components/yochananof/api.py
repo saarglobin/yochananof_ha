@@ -1,0 +1,403 @@
+"""GraphQL API client for Yochananof."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import aiohttp
+
+from .const import GRAPHQL_URL, TOKEN_TYPE_CUSTOMER, TOKEN_TYPE_LOYALTY
+
+_SHOPPING_LIST_ITEM_FIELDS = """
+id
+name
+note
+position
+quantity
+sku
+product {
+  name
+  sku
+}
+"""
+
+_MUTATION_SEND_OTP = """
+mutation SendGenericOtp($phone: String!) {
+  sendGenericLoyaltyOtp(phone: $phone) {
+    success
+    error
+    nextSendAllowedAt
+  }
+}
+"""
+
+_MUTATION_VERIFY_OTP = """
+mutation VerifyGenericOtp($phone: String!, $otp: String!) {
+  verifyGenericLoyaltyOtp(phone: $phone, otp: $otp) {
+    success
+    error
+    isTooManyAttempts
+    isPasswordExpired
+    result {
+      __typename
+      ... on GenericLoyaltyOtpResultLoyaltyMemberExists {
+        loyaltyToken
+      }
+      ... on GenericLoyaltyOtpResultCustomerExists {
+        isLoyaltyMember
+        customerToken {
+          token
+        }
+      }
+    }
+  }
+}
+"""
+
+_QUERY_LOYALTY_SHOPPING_LIST = f"""
+query GetLoyaltyShoppingList($token: String!) {{
+  loyaltyGuest(token: $token) {{
+    shoppingList {{
+      items {{
+        {_SHOPPING_LIST_ITEM_FIELDS}
+      }}
+    }}
+  }}
+}}
+"""
+
+_QUERY_CUSTOMER_SHOPPING_LIST = f"""
+query GetCustomerShoppingList {{
+  customer {{
+    loyalty {{
+      shoppingList {{
+        items {{
+          {_SHOPPING_LIST_ITEM_FIELDS}
+        }}
+      }}
+    }}
+  }}
+}}
+"""
+
+_MUTATION_UPDATE_SHOPPING_LIST = f"""
+mutation UpdateLoyaltyShoppingList(
+  $items: [UpdateLoyaltyShoppingListInput!]!
+  $token: String
+) {{
+  updateLoyaltyShoppingList(items: $items, loyaltyToken: $token) {{
+    items {{
+      {_SHOPPING_LIST_ITEM_FIELDS}
+    }}
+  }}
+}}
+"""
+
+_QUERY_SEARCH_PRODUCTS = """
+query ProductSearchWithoutFilters($search: String!) {
+  productSearchWithoutFilters(search: $search) {
+    products {
+      name
+      sku
+      brand
+      item_unit
+    }
+  }
+}
+"""
+
+
+class YochananofError(Exception):
+    """Base exception for Yochananof API errors."""
+
+
+class YochananofAuthError(YochananofError):
+    """Authentication or authorization error."""
+
+
+class YochananofConnectionError(YochananofError):
+    """Network or HTTP connectivity error."""
+
+
+@dataclass
+class ShoppingListItem:
+    """Representation of an item in Yochananof's shopping list."""
+
+    id: str
+    name: str
+    quantity: float = 1.0
+    position: int = 0
+    note: str | None = None
+    sku: str | None = None
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> ShoppingListItem:
+        """Create a ShoppingListItem from a GraphQL response dict."""
+        product = data.get("product") or {}
+        name = data.get("name") or product.get("name") or data.get("sku") or ""
+        return cls(
+            id=str(data["id"]),
+            name=name,
+            quantity=float(data.get("quantity", 1.0)),
+            position=int(data.get("position", 0)),
+            note=data.get("note") or None,
+            sku=data.get("sku") or None,
+        )
+
+
+def _is_auth_error(errors: list[dict[str, Any]]) -> bool:
+    """Check whether GraphQL errors indicate an expired or invalid token."""
+    for err in errors:
+        category = (err.get("extensions") or {}).get("category", "")
+        msg = (err.get("message") or "").lower()
+        if category == "graphql-authorization" or any(
+            kw in msg
+            for kw in (
+                "unauthorized",
+                "authorization",
+                "invalid token",
+                "token is invalid",
+                "token expired",
+                "not authorized",
+                "isn't authorized",
+            )
+        ):
+            return True
+    return False
+
+
+class YochananofAPI:
+    """Async GraphQL client for Yochananof."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        token: str | None = None,
+        token_type: str = TOKEN_TYPE_LOYALTY,
+    ) -> None:
+        self._session = session
+        self._token = token
+        self._token_type = token_type
+
+    async def _graphql(
+        self,
+        query: str,
+        variables: dict[str, Any] | None = None,
+        operation_name: str | None = None,
+        use_bearer: bool = False,
+    ) -> dict[str, Any]:
+        """Execute a GraphQL request against Yochananof's API."""
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "Origin": "https://yochananof.co.il",
+            "Referer": "https://yochananof.co.il/",
+        }
+        if use_bearer and self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+
+        payload: dict[str, Any] = {"query": query}
+        if variables is not None:
+            payload["variables"] = variables
+        if operation_name is not None:
+            payload["operationName"] = operation_name
+
+        try:
+            async with self._session.post(
+                GRAPHQL_URL,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
+                if resp.status in (401, 403):
+                    raise YochananofAuthError(f"HTTP {resp.status} unauthorized")
+                if resp.status >= 400:
+                    raise YochananofConnectionError(f"HTTP {resp.status} from Yochananof")
+                body = await resp.json()
+        except (YochananofError,):
+            raise
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise YochananofConnectionError(f"Connection error: {err}") from err
+        except ValueError as err:
+            raise YochananofError(f"Invalid JSON response: {err}") from err
+
+        errors = body.get("errors")
+        if errors:
+            if _is_auth_error(errors):
+                raise YochananofAuthError(errors[0].get("message", "Authentication failed"))
+            raise YochananofError(errors[0].get("message", "GraphQL error"))
+
+        return body.get("data") or {}
+
+    async def async_send_otp(self, phone: str) -> str | None:
+        """Request an SMS OTP for the given phone number."""
+        data = await self._graphql(
+            _MUTATION_SEND_OTP,
+            variables={"phone": phone},
+            operation_name="SendGenericOtp",
+        )
+        res = data.get("sendGenericLoyaltyOtp") or {}
+        if not res.get("success"):
+            raise YochananofError(res.get("error") or "Failed to send OTP")
+        return res.get("nextSendAllowedAt")
+
+    async def async_verify_otp(self, phone: str, otp: str) -> tuple[str, str]:
+        """Verify an SMS OTP and return (token, token_type)."""
+        data = await self._graphql(
+            _MUTATION_VERIFY_OTP,
+            variables={"phone": phone, "otp": otp},
+            operation_name="VerifyGenericOtp",
+        )
+        res = data.get("verifyGenericLoyaltyOtp") or {}
+        if not res.get("success"):
+            raise YochananofAuthError(res.get("error") or "Invalid OTP")
+
+        result = res.get("result") or {}
+        if loyalty_token := result.get("loyaltyToken"):
+            self._token = loyalty_token
+            self._token_type = TOKEN_TYPE_LOYALTY
+            return loyalty_token, TOKEN_TYPE_LOYALTY
+
+        customer_token = (result.get("customerToken") or {}).get("token")
+        if customer_token:
+            self._token = customer_token
+            self._token_type = TOKEN_TYPE_CUSTOMER
+            return customer_token, TOKEN_TYPE_CUSTOMER
+
+        raise YochananofAuthError("No authentication token returned by Yochananof")
+
+    def _parse_items(self, raw_items: list[dict[str, Any]] | None) -> list[ShoppingListItem]:
+        """Parse and sort shopping list items by position."""
+        items = [ShoppingListItem.from_api(item) for item in (raw_items or []) if item]
+        items.sort(key=lambda item: item.position)
+        return items
+
+    async def async_get_shopping_list(self) -> list[ShoppingListItem]:
+        """Fetch all items currently in the shopping list."""
+        if not self._token:
+            raise YochananofAuthError("Missing authentication token")
+
+        if self._token_type == TOKEN_TYPE_CUSTOMER:
+            data = await self._graphql(
+                _QUERY_CUSTOMER_SHOPPING_LIST,
+                operation_name="GetCustomerShoppingList",
+                use_bearer=True,
+            )
+            shopping_list = ((data.get("customer") or {}).get("loyalty") or {}).get("shoppingList")
+        else:
+            data = await self._graphql(
+                _QUERY_LOYALTY_SHOPPING_LIST,
+                variables={"token": self._token},
+                operation_name="GetLoyaltyShoppingList",
+            )
+            shopping_list = (data.get("loyaltyGuest") or {}).get("shoppingList")
+
+        if shopping_list is None:
+            raise YochananofAuthError("Unable to load shopping list; token may be invalid")
+
+        return self._parse_items(shopping_list.get("items"))
+
+    async def async_update_shopping_list(
+        self, items_input: list[dict[str, Any]]
+    ) -> list[ShoppingListItem]:
+        """Replace the shopping list with the given items payload."""
+        if not self._token:
+            raise YochananofAuthError("Missing authentication token")
+
+        variables: dict[str, Any] = {"items": items_input}
+        use_bearer = self._token_type == TOKEN_TYPE_CUSTOMER
+        if not use_bearer:
+            variables["token"] = self._token
+
+        data = await self._graphql(
+            _MUTATION_UPDATE_SHOPPING_LIST,
+            variables=variables,
+            operation_name="UpdateLoyaltyShoppingList",
+            use_bearer=use_bearer,
+        )
+        shopping_list = data.get("updateLoyaltyShoppingList") or {}
+        return self._parse_items(shopping_list.get("items"))
+
+    async def async_search_products(self, search: str) -> list[dict[str, Any]]:
+        """Search Yochananof's product catalog."""
+        data = await self._graphql(
+            _QUERY_SEARCH_PRODUCTS,
+            variables={"search": search},
+            operation_name="ProductSearchWithoutFilters",
+        )
+        return (data.get("productSearchWithoutFilters") or {}).get("products") or []
+
+    async def async_add_item(
+        self,
+        name: str,
+        quantity: float = 1.0,
+        note: str | None = None,
+        sku: str | None = None,
+    ) -> list[ShoppingListItem]:
+        """Append a new item to the shopping list."""
+        current = await self.async_get_shopping_list()
+        payload: list[dict[str, Any]] = [
+            {"id": item.id, "position": idx} for idx, item in enumerate(current)
+        ]
+        new_item: dict[str, Any] = {
+            "name": name,
+            "quantity": quantity,
+            "position": len(current),
+        }
+        if note is not None:
+            new_item["note"] = note
+        if sku is not None:
+            new_item["sku"] = sku
+        payload.append(new_item)
+        return await self.async_update_shopping_list(payload)
+
+    async def async_update_item(
+        self,
+        item_id: str,
+        name: str | None = None,
+        quantity: float | None = None,
+        note: str | None = None,
+    ) -> list[ShoppingListItem]:
+        """Update an existing item's name, quantity, or note."""
+        current = await self.async_get_shopping_list()
+        payload: list[dict[str, Any]] = []
+        for idx, item in enumerate(current):
+            entry: dict[str, Any] = {"id": item.id, "position": idx}
+            if item.id == item_id:
+                if name is not None:
+                    entry["name"] = name
+                if quantity is not None:
+                    entry["quantity"] = quantity
+                if note is not None:
+                    entry["note"] = note
+            payload.append(entry)
+        return await self.async_update_shopping_list(payload)
+
+    async def async_delete_items(self, item_ids: set[str]) -> list[ShoppingListItem]:
+        """Remove items with the given IDs from the shopping list."""
+        current = await self.async_get_shopping_list()
+        remaining = [item for item in current if item.id not in item_ids]
+        payload = [{"id": item.id, "position": idx} for idx, item in enumerate(remaining)]
+        return await self.async_update_shopping_list(payload)
+
+    async def async_move_item(
+        self, item_id: str, previous_id: str | None
+    ) -> list[ShoppingListItem]:
+        """Reorder an item to appear right after previous_id (or first if None)."""
+        current = await self.async_get_shopping_list()
+        moving = next((item for item in current if item.id == item_id), None)
+        if moving is None:
+            return current
+
+        others = [item for item in current if item.id != item_id]
+        if previous_id is None:
+            others.insert(0, moving)
+        else:
+            insert_idx = next(
+                (idx + 1 for idx, item in enumerate(others) if item.id == previous_id),
+                len(others),
+            )
+            others.insert(insert_idx, moving)
+
+        payload = [{"id": item.id, "position": idx} for idx, item in enumerate(others)]
+        return await self.async_update_shopping_list(payload)

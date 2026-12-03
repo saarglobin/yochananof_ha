@@ -1,0 +1,130 @@
+"""To-do list platform for the Yochananof integration."""
+
+from __future__ import annotations
+
+from homeassistant.components.todo import (
+    TodoItem,
+    TodoItemStatus,
+    TodoListEntity,
+    TodoListEntityFeature,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .api import YochananofAuthError, YochananofError
+from .const import CONF_PHONE, DOMAIN
+from .coordinator import YochananofCoordinator
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up Yochananof shopping list entity from a config entry."""
+    coordinator: YochananofCoordinator = entry.runtime_data
+    async_add_entities([YochananofShoppingListEntity(coordinator, entry)])
+
+
+class YochananofShoppingListEntity(
+    CoordinatorEntity[YochananofCoordinator], TodoListEntity
+):
+    """Home Assistant To-do list backed by Yochananof's Smart Cart shopping list."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Shopping list"
+    _attr_supported_features = (
+        TodoListEntityFeature.CREATE_TODO_ITEM
+        | TodoListEntityFeature.UPDATE_TODO_ITEM
+        | TodoListEntityFeature.DELETE_TODO_ITEM
+        | TodoListEntityFeature.MOVE_TODO_ITEM
+        | TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM
+    )
+
+    def __init__(
+        self,
+        coordinator: YochananofCoordinator,
+        entry: ConfigEntry,
+    ) -> None:
+        super().__init__(coordinator)
+        phone = entry.data[CONF_PHONE]
+        self._attr_unique_id = f"{entry.entry_id}_shopping_list"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, phone)},
+            name="Yochananof",
+            manufacturer="Yochananof",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def todo_items(self) -> list[TodoItem] | None:
+        """Return the shopping list items as Home Assistant TodoItems."""
+        if self.coordinator.data is None:
+            return None
+        return [
+            TodoItem(
+                uid=item.id,
+                summary=item.name,
+                status=TodoItemStatus.NEEDS_ACTION,
+                description=item.note,
+            )
+            for item in self.coordinator.data
+        ]
+
+    def _handle_api_error(self, err: YochananofError) -> None:
+        """Trigger reauth if needed and raise HomeAssistantError."""
+        if isinstance(err, YochananofAuthError):
+            self.coordinator.config_entry.async_start_reauth(self.hass)
+        raise HomeAssistantError(str(err)) from err
+
+    async def async_create_todo_item(self, item: TodoItem) -> None:
+        """Add an item to Yochananof's shopping list."""
+        if not item.summary:
+            return
+        try:
+            updated = await self.coordinator.api.async_add_item(
+                name=item.summary,
+                note=item.description,
+            )
+        except YochananofError as err:
+            self._handle_api_error(err)
+        self.coordinator.async_set_updated_data(updated)
+
+    async def async_update_todo_item(self, item: TodoItem) -> None:
+        """Update an item, or remove it if marked completed."""
+        if not item.uid:
+            return
+        try:
+            if item.status == TodoItemStatus.COMPLETED:
+                updated = await self.coordinator.api.async_delete_items({item.uid})
+            else:
+                updated = await self.coordinator.api.async_update_item(
+                    item_id=item.uid,
+                    name=item.summary,
+                    note=item.description,
+                )
+        except YochananofError as err:
+            self._handle_api_error(err)
+        self.coordinator.async_set_updated_data(updated)
+
+    async def async_delete_todo_items(self, uids: list[str]) -> None:
+        """Delete items from Yochananof's shopping list."""
+        try:
+            updated = await self.coordinator.api.async_delete_items(set(uids))
+        except YochananofError as err:
+            self._handle_api_error(err)
+        self.coordinator.async_set_updated_data(updated)
+
+    async def async_move_todo_item(
+        self, uid: str, previous_uid: str | None = None
+    ) -> None:
+        """Reorder an item in Yochananof's shopping list."""
+        try:
+            updated = await self.coordinator.api.async_move_item(uid, previous_uid)
+        except YochananofError as err:
+            self._handle_api_error(err)
+        self.coordinator.async_set_updated_data(updated)

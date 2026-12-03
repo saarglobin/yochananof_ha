@@ -3,8 +3,39 @@
     "step": {
       "user": {
         "title": "Connect to Yochananof",
-        "description": "Set up your Yochananof shopping list integration."
+        "description": "Enter the mobile phone number registered with your Yochananof Loyalty Club account. An SMS verification code will be sent.",
+        "data": {
+          "phone": "Phone number"
+        }
+      },
+      "otp": {
+        "title": "Enter verification code",
+        "description": "Enter the SMS verification code sent to {phone}.",
+        "data": {
+          "otp": "SMS code"
+        }
+      },
+      "reauth_send_otp": {
+        "title": "Re-authenticate Yochananof",
+        "description": "Your Yochananof session has expired. Submit to send a new SMS verification code to {phone}."
+      },
+      "reauth_confirm": {
+        "title": "Enter verification code",
+        "description": "Enter the SMS verification code sent to {phone}.",
+        "data": {
+          "otp": "SMS code"
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to Yochananof. Please try again.",
+      "invalid_auth": "Invalid verification code. Please try again.",
+      "otp_send_failed": "Could not send SMS verification code. Check the phone number or wait a moment before retrying.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This Yochananof account is already configured.",
+      "reauth_successful": "Re-authentication succeeded."
     }
   }
 }
