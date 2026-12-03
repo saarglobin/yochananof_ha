@@ -147,3 +147,25 @@ async def test_services_search_and_add_by_sku(hass: HomeAssistant, mock_api) -> 
         blocking=True,
     )
     mock_api.async_add_item.assert_awaited_with(sku="7290000066318", note=None)
+
+    state = hass.states.get("todo.yochananof_shopping_list")
+    assert "items" in state.attributes
+    assert state.attributes["items"][0]["sku"] == "7290000066318"
+
+    await hass.services.async_call(
+        DOMAIN,
+        "update_item",
+        {"item_id": "1", "quantity": 3},
+        blocking=True,
+    )
+    mock_api.async_update_item.assert_awaited_once_with(
+        item_id="1", name=None, quantity=3.0, note=None
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        "update_item",
+        {"item_id": "1", "quantity": 0},
+        blocking=True,
+    )
+    mock_api.async_delete_items.assert_awaited_once_with({"1"})

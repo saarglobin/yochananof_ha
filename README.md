@@ -28,9 +28,19 @@ Yochananof is a custom integration. Install it from **Settings → Marketplace**
 
 ## Features
 
+* **Bundled Dashboard Card (`custom:yochananof-shopping-list-card`):** Automatically registered—just click **Add card → Yochananof Shopping List** (or add YAML below). Includes live catalog search with product thumbnails, brands, prices, one-tap Smart Cart SKU adding, `+/-` quantity controls, and check-off.
 * **To-do list (`todo.yochananof_shopping_list`):** Syncs your Yochananof Smart Cart shopping list (add, edit, reorder, check off / delete). Typing a numeric barcode (e.g. `7290000066318`) automatically resolves the catalog product SKU.
 * **Action `yochananof.search_products`:** Searches Yochananof's catalog and returns matching products (`sku`, `name`, `brand`, `item_unit`, `image_url`, `price`, `regular_price`, `stock_status`).
 * **Action `yochananof.add_item`:** Adds a catalog product by `sku` (recommended for Smart Cart recognition) or a free-text `name` with optional `quantity` and `note`. Adding an existing SKU increments its quantity.
+* **Action `yochananof.update_item`:** Updates an item's `quantity`, `name`, or `note` (setting `quantity: 0` removes it).
+
+### Dashboard Card YAML
+
+```yaml
+type: custom:yochananof-shopping-list-card
+entity: todo.yochananof_shopping_list
+title: יוחננוף - רשימת קניות
+```
 
 ## License
 

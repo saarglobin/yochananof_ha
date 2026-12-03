@@ -61,3 +61,42 @@ add_item:
       required: false
       selector:
         text:
+
+update_item:
+  name: Update item
+  description: Update an item's quantity, name, or note on your Yochananof shopping list. Setting quantity to 0 removes the item.
+  fields:
+    item_id:
+      name: Item ID
+      description: The Yochananof shopping list item ID.
+      required: true
+      selector:
+        text:
+    quantity:
+      name: Quantity
+      description: New quantity (0 removes the item).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.5
+          mode: box
+    name:
+      name: Name
+      description: Updated item name.
+      required: false
+      selector:
+        text:
+    note:
+      name: Note
+      description: Updated note.
+      required: false
+      selector:
+        text:
+    entry_id:
+      name: Config entry ID
+      description: Required only when multiple Yochananof accounts are configured.
+      required: false
+      selector:
+        text:

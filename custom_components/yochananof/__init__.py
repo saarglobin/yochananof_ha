@@ -16,11 +16,13 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import YochananofAPI, YochananofAuthError, YochananofError
 from .const import CONF_TOKEN, CONF_TOKEN_TYPE, DOMAIN, TOKEN_TYPE_LOYALTY
 from .coordinator import YochananofCoordinator
+from .frontend import async_register_frontend
 
 PLATFORMS: list[Platform] = [Platform.TODO]
 
 SERVICE_SEARCH_PRODUCTS = "search_products"
 SERVICE_ADD_ITEM = "add_item"
+SERVICE_UPDATE_ITEM = "update_item"
 
 SCHEMA_SEARCH_PRODUCTS = vol.Schema(
     {
@@ -34,6 +36,16 @@ SCHEMA_ADD_ITEM = vol.Schema(
         vol.Optional("sku"): cv.string,
         vol.Optional("name"): cv.string,
         vol.Optional("quantity", default=1): vol.All(vol.Coerce(float), vol.Range(min=0.01)),
+        vol.Optional("note"): cv.string,
+        vol.Optional("entry_id"): cv.string,
+    }
+)
+
+SCHEMA_UPDATE_ITEM = vol.Schema(
+    {
+        vol.Required("item_id"): cv.string,
+        vol.Optional("quantity"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Optional("name"): cv.string,
         vol.Optional("note"): cv.string,
         vol.Optional("entry_id"): cv.string,
     }
@@ -122,9 +134,44 @@ def _async_register_services(hass: HomeAssistant) -> None:
             supports_response=SupportsResponse.OPTIONAL,
         )
 
+    if not hass.services.has_service(DOMAIN, SERVICE_UPDATE_ITEM):
+
+        async def handle_update_item(call: ServiceCall) -> ServiceResponse:
+            item_id = call.data["item_id"].strip()
+            quantity = call.data.get("quantity")
+            coordinator = _get_target_coordinator(hass, call.data.get("entry_id"))
+            try:
+                if quantity is not None and quantity <= 0:
+                    updated = await coordinator.api.async_delete_items({item_id})
+                else:
+                    updated = await coordinator.api.async_update_item(
+                        item_id=item_id,
+                        name=call.data.get("name"),
+                        quantity=quantity,
+                        note=call.data.get("note"),
+                    )
+            except YochananofAuthError as err:
+                coordinator.config_entry.async_start_reauth(hass)
+                raise HomeAssistantError(str(err)) from err
+            except YochananofError as err:
+                raise HomeAssistantError(str(err)) from err
+
+            coordinator.async_set_updated_data(updated)
+            return {"items": [item.to_dict() for item in updated]}
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_UPDATE_ITEM,
+            handle_update_item,
+            schema=SCHEMA_UPDATE_ITEM,
+            supports_response=SupportsResponse.OPTIONAL,
+        )
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Yochananof from a config entry."""
+    await async_register_frontend(hass)
+
     api = YochananofAPI(
         session=async_get_clientsession(hass),
         token=entry.data[CONF_TOKEN],
@@ -150,4 +197,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok and not remaining:
         hass.services.async_remove(DOMAIN, SERVICE_SEARCH_PRODUCTS)
         hass.services.async_remove(DOMAIN, SERVICE_ADD_ITEM)
+        hass.services.async_remove(DOMAIN, SERVICE_UPDATE_ITEM)
     return unload_ok

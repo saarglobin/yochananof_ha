@@ -80,6 +80,12 @@ class YochananofShoppingListEntity(
             for item in self.coordinator.data
         ]
 
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Expose rich shopping list metadata (SKU, quantity, image, price) for the card."""
+        items = self.coordinator.data or []
+        return {"items": [item.to_dict() for item in items]}
+
     def _handle_api_error(self, err: YochananofError) -> None:
         """Trigger reauth if needed and raise HomeAssistantError."""
         if isinstance(err, YochananofAuthError):
