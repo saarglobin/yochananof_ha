@@ -249,3 +249,100 @@ async def test_move_item_to_top() -> None:
         {"id": "31547", "position": 0},
         {"id": "31546", "position": 1},
     ]
+
+
+async def test_add_item_by_sku_resolves_name() -> None:
+    new_item = {
+        "id": "31549",
+        "name": "חלב 3%",
+        "note": None,
+        "position": 2,
+        "quantity": 2,
+        "sku": "7290000042442",
+        "product": {"name": "חלב 3%", "sku": "7290000042442"},
+    }
+    session = _make_session(
+        [
+            {"data": {"product": {"name": "חלב 3%", "sku": "7290000042442"}}},
+            {"data": {"loyaltyGuest": {"shoppingList": {"items": SAMPLE_ITEMS}}}},
+            {"data": {"updateLoyaltyShoppingList": {"items": [*SAMPLE_ITEMS, new_item]}}},
+        ]
+    )
+    api = YochananofAPI(session, token="tok_123")
+    result = await api.async_add_item(sku="7290000042442", quantity=2)
+    assert len(result) == 3
+
+    sent_items = session.post.call_args_list[2].kwargs["json"]["variables"]["items"]
+    assert sent_items[2] == {
+        "name": "חלב 3%",
+        "quantity": 2,
+        "position": 2,
+        "sku": "7290000042442",
+    }
+
+
+async def test_add_item_duplicate_sku_increments_quantity() -> None:
+    session = _make_session(
+        [
+            {"data": {"loyaltyGuest": {"shoppingList": {"items": SAMPLE_ITEMS}}}},
+            {
+                "data": {
+                    "updateLoyaltyShoppingList": {
+                        "items": [{**SAMPLE_ITEMS[0], "quantity": 3}, SAMPLE_ITEMS[1]]
+                    }
+                }
+            },
+        ]
+    )
+    api = YochananofAPI(session, token="tok_123")
+    result = await api.async_add_item(name="במבה קלאסי 80 ג'", sku="7290000066318", quantity=2)
+    assert result[0].quantity == 3.0
+
+    sent_items = session.post.call_args_list[1].kwargs["json"]["variables"]["items"]
+    assert sent_items == [
+        {"id": "31546", "position": 0, "quantity": 3.0},
+        {"id": "31547", "position": 1},
+    ]
+
+
+async def test_search_products_normalizes_fields() -> None:
+    session = _make_session(
+        [
+            {
+                "data": {
+                    "productSearchWithoutFilters": {
+                        "products": [
+                            {
+                                "name": "במבה קלאסי 80 ג'",
+                                "sku": "7290000066318",
+                                "brand": "במבה",
+                                "item_unit": "יח'",
+                                "stock_status": "IN_STOCK",
+                                "small_image": {"url": "https://example.com/bamba.jpg"},
+                                "price_range": {
+                                    "maximum_price": {
+                                        "final_price": {"value": 5.9},
+                                        "regular_price": {"value": 6.9},
+                                    }
+                                },
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    )
+    api = YochananofAPI(session)
+    products = await api.async_search_products("במבה", limit=5)
+    assert products == [
+        {
+            "sku": "7290000066318",
+            "name": "במבה קלאסי 80 ג'",
+            "brand": "במבה",
+            "item_unit": "יח'",
+            "image_url": "https://example.com/bamba.jpg",
+            "price": 5.9,
+            "regular_price": 6.9,
+            "stock_status": "IN_STOCK",
+        }
+    ]

@@ -9,17 +9,37 @@ import aiohttp
 
 from .const import GRAPHQL_URL, TOKEN_TYPE_CUSTOMER, TOKEN_TYPE_LOYALTY
 
-_SHOPPING_LIST_ITEM_FIELDS = """
+_PRODUCT_FIELDS = """
+name
+sku
+brand
+item_unit
+stock_status
+small_image {
+  url
+}
+price_range {
+  maximum_price {
+    final_price {
+      value
+    }
+    regular_price {
+      value
+    }
+  }
+}
+"""
+
+_SHOPPING_LIST_ITEM_FIELDS = f"""
 id
 name
 note
 position
 quantity
 sku
-product {
-  name
-  sku
-}
+product {{
+  {_PRODUCT_FIELDS}
+}}
 """
 
 _MUTATION_SEND_OTP = """
@@ -94,17 +114,22 @@ mutation UpdateLoyaltyShoppingList(
 }}
 """
 
-_QUERY_SEARCH_PRODUCTS = """
-query ProductSearchWithoutFilters($search: String!) {
-  productSearchWithoutFilters(search: $search) {
-    products {
-      name
-      sku
-      brand
-      item_unit
-    }
-  }
-}
+_QUERY_SEARCH_PRODUCTS = f"""
+query ProductSearchWithoutFilters($search: String!) {{
+  productSearchWithoutFilters(search: $search) {{
+    products {{
+      {_PRODUCT_FIELDS}
+    }}
+  }}
+}}
+"""
+
+_QUERY_PRODUCT_BY_SKU = f"""
+query ProductItem($sku: String!) {{
+  product(sku: $sku) {{
+    {_PRODUCT_FIELDS}
+  }}
+}}
 """
 
 
@@ -120,6 +145,24 @@ class YochananofConnectionError(YochananofError):
     """Network or HTTP connectivity error."""
 
 
+def _parse_product(product: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a Magento ProductInterface dict into a flat dict."""
+    price_max = (product.get("price_range") or {}).get("maximum_price") or {}
+    final_price = (price_max.get("final_price") or {}).get("value")
+    regular_price = (price_max.get("regular_price") or {}).get("value")
+    image_url = (product.get("small_image") or {}).get("url")
+    return {
+        "sku": product.get("sku"),
+        "name": product.get("name"),
+        "brand": product.get("brand"),
+        "item_unit": product.get("item_unit"),
+        "image_url": image_url,
+        "price": final_price,
+        "regular_price": regular_price,
+        "stock_status": product.get("stock_status"),
+    }
+
+
 @dataclass
 class ShoppingListItem:
     """Representation of an item in Yochananof's shopping list."""
@@ -130,12 +173,17 @@ class ShoppingListItem:
     position: int = 0
     note: str | None = None
     sku: str | None = None
+    brand: str | None = None
+    image_url: str | None = None
+    price: float | None = None
+    item_unit: str | None = None
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> ShoppingListItem:
         """Create a ShoppingListItem from a GraphQL response dict."""
-        product = data.get("product") or {}
-        name = data.get("name") or product.get("name") or data.get("sku") or ""
+        raw_product = data.get("product") or {}
+        parsed_product = _parse_product(raw_product) if raw_product else {}
+        name = data.get("name") or parsed_product.get("name") or data.get("sku") or ""
         return cls(
             id=str(data["id"]),
             name=name,
@@ -143,7 +191,26 @@ class ShoppingListItem:
             position=int(data.get("position", 0)),
             note=data.get("note") or None,
             sku=data.get("sku") or None,
+            brand=parsed_product.get("brand"),
+            image_url=parsed_product.get("image_url"),
+            price=parsed_product.get("price"),
+            item_unit=parsed_product.get("item_unit"),
         )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to a JSON-friendly dict for service responses."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "quantity": self.quantity,
+            "position": self.position,
+            "note": self.note,
+            "sku": self.sku,
+            "brand": self.brand,
+            "image_url": self.image_url,
+            "price": self.price,
+            "item_unit": self.item_unit,
+        }
 
 
 def _is_auth_error(errors: list[dict[str, Any]]) -> bool:
@@ -318,37 +385,68 @@ class YochananofAPI:
         shopping_list = data.get("updateLoyaltyShoppingList") or {}
         return self._parse_items(shopping_list.get("items"))
 
-    async def async_search_products(self, search: str) -> list[dict[str, Any]]:
-        """Search Yochananof's product catalog."""
+    async def async_search_products(
+        self, search: str, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Search Yochananof's product catalog and return normalized product dicts."""
         data = await self._graphql(
             _QUERY_SEARCH_PRODUCTS,
             variables={"search": search},
             operation_name="ProductSearchWithoutFilters",
         )
-        return (data.get("productSearchWithoutFilters") or {}).get("products") or []
+        products = (data.get("productSearchWithoutFilters") or {}).get("products") or []
+        return [_parse_product(p) for p in products[:limit] if p]
+
+    async def async_get_product(self, sku: str) -> dict[str, Any] | None:
+        """Fetch a single product by SKU (barcode)."""
+        data = await self._graphql(
+            _QUERY_PRODUCT_BY_SKU,
+            variables={"sku": sku},
+            operation_name="ProductItem",
+        )
+        product = data.get("product")
+        return _parse_product(product) if product else None
 
     async def async_add_item(
         self,
-        name: str,
+        name: str | None = None,
         quantity: float = 1.0,
         note: str | None = None,
         sku: str | None = None,
     ) -> list[ShoppingListItem]:
-        """Append a new item to the shopping list."""
+        """Append a new item to the shopping list, or increment quantity if SKU exists."""
+        if not sku and not name:
+            raise YochananofError("Either 'sku' or 'name' must be provided")
+
+        if sku and not name:
+            product = await self.async_get_product(sku)
+            name = (product or {}).get("name") or sku
+
         current = await self.async_get_shopping_list()
-        payload: list[dict[str, Any]] = [
-            {"id": item.id, "position": idx} for idx, item in enumerate(current)
-        ]
-        new_item: dict[str, Any] = {
-            "name": name,
-            "quantity": quantity,
-            "position": len(current),
-        }
-        if note is not None:
-            new_item["note"] = note
-        if sku is not None:
-            new_item["sku"] = sku
-        payload.append(new_item)
+        payload: list[dict[str, Any]] = []
+        matched_existing = False
+
+        for idx, item in enumerate(current):
+            entry: dict[str, Any] = {"id": item.id, "position": idx}
+            if sku and item.sku == sku and not matched_existing:
+                entry["quantity"] = item.quantity + quantity
+                if note is not None:
+                    entry["note"] = note
+                matched_existing = True
+            payload.append(entry)
+
+        if not matched_existing:
+            new_item: dict[str, Any] = {
+                "name": name,
+                "quantity": quantity,
+                "position": len(current),
+            }
+            if note is not None:
+                new_item["note"] = note
+            if sku is not None:
+                new_item["sku"] = sku
+            payload.append(new_item)
+
         return await self.async_update_shopping_list(payload)
 
     async def async_update_item(

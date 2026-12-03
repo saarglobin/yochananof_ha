@@ -6,6 +6,8 @@ from homeassistant import config_entries
 from homeassistant.components.todo import TodoItemStatus
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
+import pytest
 
 from custom_components.yochananof.api import YochananofAuthError
 from custom_components.yochananof.const import (
@@ -100,3 +102,48 @@ async def test_todo_entity_crud(hass: HomeAssistant, mock_api) -> None:
     )
     mock_api.async_delete_items.assert_awaited_once_with({"1"})
     assert hass.states.get("todo.yochananof_shopping_list").state == "1"
+
+
+async def test_services_search_and_add_by_sku(hass: HomeAssistant, mock_api) -> None:
+    """Test yochananof.search_products and yochananof.add_item services + barcode todo."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PHONE: "0501234567"}
+    )
+    await hass.config_entries.flow.async_configure(result["flow_id"], {"otp": "123456"})
+    await hass.async_block_till_done()
+
+    search_resp = await hass.services.async_call(
+        DOMAIN,
+        "search_products",
+        {"query": "במבה", "limit": 5},
+        blocking=True,
+        return_response=True,
+    )
+    assert search_resp["products"][0]["sku"] == "7290000066318"
+    mock_api.async_search_products.assert_awaited_once_with("במבה", limit=5)
+
+    add_resp = await hass.services.async_call(
+        DOMAIN,
+        "add_item",
+        {"sku": "7290000066318", "quantity": 2},
+        blocking=True,
+        return_response=True,
+    )
+    mock_api.async_add_item.assert_awaited_with(
+        name=None, quantity=2.0, note=None, sku="7290000066318"
+    )
+    assert len(add_resp["items"]) == 3
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "add_item", {}, blocking=True)
+
+    await hass.services.async_call(
+        "todo",
+        "add_item",
+        {"entity_id": "todo.yochananof_shopping_list", "item": "7290000066318"},
+        blocking=True,
+    )
+    mock_api.async_add_item.assert_awaited_with(sku="7290000066318", note=None)

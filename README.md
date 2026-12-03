@@ -24,7 +24,13 @@ Yochananof is a custom integration. Install it from **Settings → Marketplace**
 ## Setup
 
 1. Go to **Settings → Devices & services → Add integration**.
-2. Search for **Yochananof** and follow the setup steps.
+2. Search for **Yochananof**, enter your Loyalty Club phone number, and enter the SMS verification code.
+
+## Features
+
+* **To-do list (`todo.yochananof_shopping_list`):** Syncs your Yochananof Smart Cart shopping list (add, edit, reorder, check off / delete). Typing a numeric barcode (e.g. `7290000066318`) automatically resolves the catalog product SKU.
+* **Action `yochananof.search_products`:** Searches Yochananof's catalog and returns matching products (`sku`, `name`, `brand`, `item_unit`, `image_url`, `price`, `regular_price`, `stock_status`).
+* **Action `yochananof.add_item`:** Adds a catalog product by `sku` (recommended for Smart Cart recognition) or a free-text `name` with optional `quantity` and `note`. Adding an existing SKU increments its quantity.
 
 ## License
 

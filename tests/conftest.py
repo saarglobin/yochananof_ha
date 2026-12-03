@@ -37,4 +37,18 @@ def mock_api():
         instance.async_update_item = AsyncMock(return_value=list(items))
         instance.async_delete_items = AsyncMock(return_value=[items[1]])
         instance.async_move_item = AsyncMock(return_value=[items[1], items[0]])
+        instance.async_search_products = AsyncMock(
+            return_value=[
+                {
+                    "sku": "7290000066318",
+                    "name": "במבה קלאסי 80 ג'",
+                    "brand": "במבה",
+                    "item_unit": "יח'",
+                    "image_url": "https://api.yochananof.co.il/img/bamba.jpg",
+                    "price": 5.9,
+                    "regular_price": 6.9,
+                    "stock_status": "IN_STOCK",
+                }
+            ]
+        )
         yield instance

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from homeassistant.components.todo import (
     TodoItem,
     TodoItemStatus,
@@ -28,6 +30,9 @@ async def async_setup_entry(
     """Set up Yochananof shopping list entity from a config entry."""
     coordinator: YochananofCoordinator = entry.runtime_data
     async_add_entities([YochananofShoppingListEntity(coordinator, entry)])
+
+
+_BARCODE_RE = re.compile(r"^\d{6,14}$")
 
 
 class YochananofShoppingListEntity(
@@ -82,14 +87,21 @@ class YochananofShoppingListEntity(
         raise HomeAssistantError(str(err)) from err
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
-        """Add an item to Yochananof's shopping list."""
-        if not item.summary:
+        """Add an item to Yochananof's shopping list (auto-resolves numeric barcodes)."""
+        summary = (item.summary or "").strip()
+        if not summary:
             return
         try:
-            updated = await self.coordinator.api.async_add_item(
-                name=item.summary,
-                note=item.description,
-            )
+            if _BARCODE_RE.match(summary):
+                updated = await self.coordinator.api.async_add_item(
+                    sku=summary,
+                    note=item.description,
+                )
+            else:
+                updated = await self.coordinator.api.async_add_item(
+                    name=summary,
+                    note=item.description,
+                )
         except YochananofError as err:
             self._handle_api_error(err)
         self.coordinator.async_set_updated_data(updated)
