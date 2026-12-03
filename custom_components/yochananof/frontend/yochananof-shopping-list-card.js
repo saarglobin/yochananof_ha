@@ -179,6 +179,24 @@ class YochananofShoppingListCard extends HTMLElement {
           border-radius: 999px;
           font-weight: 500;
         }
+        .refresh-btn {
+          border: none;
+          background: transparent;
+          color: var(--secondary-text-color);
+          cursor: pointer;
+          font-size: 1.05rem;
+          width: 28px;
+          height: 28px;
+          border-radius: 50%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+        }
+        .refresh-btn:hover {
+          background: var(--secondary-background-color, rgba(127,127,127,0.15));
+          color: var(--primary-text-color);
+        }
         .search-wrap {
           position: relative;
           margin-bottom: 12px;
@@ -414,7 +432,10 @@ class YochananofShoppingListCard extends HTMLElement {
         <div class="card" dir="${escapeHtml(this._config.dir || "rtl")}">
           <div class="header">
             <h2 class="title"></h2>
-            <div class="meta"></div>
+            <div class="meta">
+              <span class="meta-badges"></span>
+              <button type="button" class="refresh-btn" title="רענן רשימה">↻</button>
+            </div>
           </div>
           <div class="error-banner"></div>
           <div class="search-wrap">
@@ -436,7 +457,8 @@ class YochananofShoppingListCard extends HTMLElement {
 
     this._cardEl = this.shadowRoot.querySelector(".card");
     this._titleEl = this.shadowRoot.querySelector(".title");
-    this._metaEl = this.shadowRoot.querySelector(".meta");
+    this._metaEl = this.shadowRoot.querySelector(".meta-badges");
+    this._refreshBtn = this.shadowRoot.querySelector(".refresh-btn");
     this._errorEl = this.shadowRoot.querySelector(".error-banner");
     this._searchWrap = this.shadowRoot.querySelector(".search-wrap");
     this._inputEl = this.shadowRoot.querySelector(".search-input");
@@ -474,6 +496,18 @@ class YochananofShoppingListCard extends HTMLElement {
       this._dropdownOpen = false;
       this._renderDropdown();
       this._inputEl.focus();
+    });
+
+    this._refreshBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      this._showError(null);
+      try {
+        await this._hass.callService("homeassistant", "update_entity", {
+          entity_id: this._config.entity || "todo.yochananof_shopping_list",
+        });
+      } catch (err) {
+        this._showError(err?.message || "שגיאה ברענון הרשימה");
+      }
     });
 
     this._updateHeader();

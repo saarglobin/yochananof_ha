@@ -32,11 +32,12 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         return
 
     card_file = Path(__file__).parent / "frontend" / "yochananof-shopping-list-card.js"
-    if not card_file.is_file():
+    if not await hass.async_add_executor_job(card_file.is_file):
         return
 
+    version = await hass.async_add_executor_job(_get_version)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(CARD_URL_PATH, str(card_file), cache_headers=False)]
     )
-    add_extra_js_url(hass, f"{CARD_URL_PATH}?v={_get_version()}")
+    add_extra_js_url(hass, f"{CARD_URL_PATH}?v={version}")
     hass.data[_FRONTEND_REGISTERED_KEY] = True

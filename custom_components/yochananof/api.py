@@ -457,25 +457,20 @@ class YochananofAPI:
         note: str | None = None,
     ) -> list[ShoppingListItem]:
         """Update an existing item's name, quantity, or note."""
-        current = await self.async_get_shopping_list()
-        payload: list[dict[str, Any]] = []
-        for idx, item in enumerate(current):
-            entry: dict[str, Any] = {"id": item.id, "position": idx}
-            if item.id == item_id:
-                if name is not None:
-                    entry["name"] = name
-                if quantity is not None:
-                    entry["quantity"] = quantity
-                if note is not None:
-                    entry["note"] = note
-            payload.append(entry)
-        return await self.async_update_shopping_list(payload)
+        entry: dict[str, Any] = {"id": item_id}
+        if name is not None:
+            entry["name"] = name
+        if quantity is not None:
+            entry["quantity"] = quantity
+        if note is not None:
+            entry["note"] = note
+        return await self.async_update_shopping_list([entry])
 
     async def async_delete_items(self, item_ids: set[str]) -> list[ShoppingListItem]:
-        """Remove items with the given IDs from the shopping list."""
-        current = await self.async_get_shopping_list()
-        remaining = [item for item in current if item.id not in item_ids]
-        payload = [{"id": item.id, "position": idx} for idx, item in enumerate(remaining)]
+        """Remove items with the given IDs by setting their quantity to 0."""
+        if not item_ids:
+            return await self.async_get_shopping_list()
+        payload = [{"id": item_id, "quantity": 0} for item_id in sorted(item_ids)]
         return await self.async_update_shopping_list(payload)
 
     async def async_move_item(

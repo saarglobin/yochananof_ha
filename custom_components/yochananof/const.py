@@ -13,4 +13,4 @@ CONF_TOKEN_TYPE = "token_type"
 TOKEN_TYPE_LOYALTY = "loyalty"
 TOKEN_TYPE_CUSTOMER = "customer"
 
-DEFAULT_SCAN_INTERVAL = timedelta(minutes=5)
+DEFAULT_SCAN_INTERVAL = timedelta(minutes=1)

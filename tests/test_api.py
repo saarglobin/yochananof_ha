@@ -203,10 +203,9 @@ async def test_add_item_preserves_existing_and_appends() -> None:
     ]
 
 
-async def test_delete_items_removes_and_reindexes() -> None:
+async def test_delete_items_sends_zero_quantity() -> None:
     session = _make_session(
         [
-            {"data": {"loyaltyGuest": {"shoppingList": {"items": SAMPLE_ITEMS}}}},
             {
                 "data": {
                     "updateLoyaltyShoppingList": {
@@ -220,8 +219,8 @@ async def test_delete_items_removes_and_reindexes() -> None:
     result = await api.async_delete_items({"31546"})
     assert [i.id for i in result] == ["31547"]
 
-    sent_items = session.post.call_args_list[1].kwargs["json"]["variables"]["items"]
-    assert sent_items == [{"id": "31547", "position": 0}]
+    sent_items = session.post.call_args_list[0].kwargs["json"]["variables"]["items"]
+    assert sent_items == [{"id": "31546", "quantity": 0}]
 
 
 async def test_move_item_to_top() -> None:
