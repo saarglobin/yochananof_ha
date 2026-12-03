@@ -1,0 +1,12 @@
+{
+  "domain": "yochananof",
+  "name": "Yochananof",
+  "codeowners": ["@saarglobin"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/saarglobin/yochananof_ha",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/saarglobin/yochananof_ha/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

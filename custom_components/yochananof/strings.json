@@ -1,0 +1,10 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Yochananof",
+        "description": "Set up your Yochananof shopping list integration."
+      }
+    }
+  }
+}
