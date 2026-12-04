@@ -28,6 +28,8 @@ Yochananof is a custom integration. Install it from **Settings → Marketplace**
 
 ## Setup & Logging In
 
+> **Prerequisite:** You must already be a registered **Yochananof Loyalty Club** member before setting up this integration. The integration only supports signing in to an existing account and does **not** support signing up / registering as a new member—please register first on [yochananof.co.il](https://yochananof.co.il) or in the Yochananof app.
+
 Yochananof uses SMS OTP authentication for Loyalty Club accounts:
 
 1. Go to **Settings → Devices & services → Add integration**.
