@@ -82,6 +82,9 @@ search_limit: 8
 * **Change quantity:** Use the **`+`** and **`−`** buttons on any item. Lowering quantity from `1` to `0` deletes the item from Yochananof.
 * **Check off / delete:** Tap the **`✓`** circle next to an item to remove it from the list.
 * **Manual refresh:** Tap **`↻`** in the card header to pull remote changes immediately (the integration also polls automatically every **1 minute**).
+* **Multi-account switching & sync:** When **2 or more** Yochananof accounts are configured in Home Assistant, the card automatically displays:
+  * An **account selector dropdown** to switch between each account's shopping list without syncing.
+  * A **"Sync to another account" (`⇄ סנכרן לחשבון אחר`)** button to mirror (**Replace**) or **Merge** the current account's list into another configured account.
 * **Header summary:** Shows the current item count and estimated total price (`₪`) based on catalog prices.
 
 ### Alternative: Built-in To-do List Card
@@ -133,6 +136,17 @@ action: yochananof.update_item
 data:
   item_id: "31551"
   quantity: 3
+```
+
+### `yochananof.sync_list`
+Syncs the shopping list from one configured Yochananof account to another (`mode: replace` mirrors the source list exactly; `mode: merge` adds/updates without deleting extra target items).
+
+```yaml
+action: yochananof.sync_list
+data:
+  source_entry_id: "<source_config_entry_id>"
+  target_entry_id: "<target_config_entry_id>"
+  mode: replace
 ```
 
 ---

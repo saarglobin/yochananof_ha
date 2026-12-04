@@ -494,3 +494,58 @@ class YochananofAPI:
 
         payload = [{"id": item.id, "position": idx} for idx, item in enumerate(others)]
         return await self.async_update_shopping_list(payload)
+
+    async def async_sync_from(
+        self,
+        source_items: list[ShoppingListItem],
+        mode: str = "replace",
+    ) -> list[ShoppingListItem]:
+        """Sync source_items into this account's shopping list ('replace' or 'merge')."""
+        target_current = await self.async_get_shopping_list()
+        remaining_targets = list(target_current)
+        payload: list[dict[str, Any]] = []
+        kept_ids: set[str] = set()
+
+        for idx, src in enumerate(source_items):
+            match: ShoppingListItem | None = None
+            for tgt in remaining_targets:
+                if tgt.id in kept_ids:
+                    continue
+                if src.sku and tgt.sku and src.sku == tgt.sku:
+                    match = tgt
+                    break
+                if not src.sku and not tgt.sku and src.name == tgt.name:
+                    match = tgt
+                    break
+
+            if match is not None:
+                kept_ids.add(match.id)
+                entry: dict[str, Any] = {
+                    "id": match.id,
+                    "quantity": src.quantity,
+                    "position": idx,
+                }
+                if src.note is not None:
+                    entry["note"] = src.note
+                payload.append(entry)
+            else:
+                new_entry: dict[str, Any] = {
+                    "name": src.name,
+                    "quantity": src.quantity,
+                    "position": idx,
+                }
+                if src.sku is not None:
+                    new_entry["sku"] = src.sku
+                if src.note is not None:
+                    new_entry["note"] = src.note
+                payload.append(new_entry)
+
+        if mode == "replace":
+            for tgt in target_current:
+                if tgt.id not in kept_ids:
+                    payload.append({"id": tgt.id, "quantity": 0})
+
+        if not payload:
+            return target_current
+
+        return await self.async_update_shopping_list(payload)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
 
@@ -39,5 +39,6 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(CARD_URL_PATH, str(card_file), cache_headers=False)]
     )
-    add_extra_js_url(hass, f"{CARD_URL_PATH}?v={version}")
+    if DATA_EXTRA_MODULE_URL in hass.data:
+        add_extra_js_url(hass, f"{CARD_URL_PATH}?v={version}")
     hass.data[_FRONTEND_REGISTERED_KEY] = True

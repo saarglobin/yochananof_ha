@@ -37,6 +37,7 @@ def mock_api():
         instance.async_update_item = AsyncMock(return_value=list(items))
         instance.async_delete_items = AsyncMock(return_value=[items[1]])
         instance.async_move_item = AsyncMock(return_value=[items[1], items[0]])
+        instance.async_sync_from = AsyncMock(return_value=list(items))
         instance.async_search_products = AsyncMock(
             return_value=[
                 {

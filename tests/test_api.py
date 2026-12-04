@@ -345,3 +345,40 @@ async def test_search_products_normalizes_fields() -> None:
             "stock_status": "IN_STOCK",
         }
     ]
+
+
+async def test_sync_from_replace_and_merge() -> None:
+    source_items = [
+        ShoppingListItem(id="10", name="במבה קלאסי 80 ג'", quantity=3.0, position=0, sku="7290000066318"),
+        ShoppingListItem(id="11", name="חלב 3%", quantity=1.0, position=1, sku=None),
+    ]
+    # Replace mode: matches 31546 by SKU (updates qty->3), adds חלב 3%, deletes 31547 (qty=0)
+    session = _make_session(
+        [
+            {"data": {"loyaltyGuest": {"shoppingList": {"items": SAMPLE_ITEMS}}}},
+            {"data": {"updateLoyaltyShoppingList": {"items": [SAMPLE_ITEMS[0]]}}},
+        ]
+    )
+    api = YochananofAPI(session, token="tok_target")
+    await api.async_sync_from(source_items, mode="replace")
+    sent = session.post.call_args_list[1].kwargs["json"]["variables"]["items"]
+    assert sent == [
+        {"id": "31546", "quantity": 3.0, "position": 0},
+        {"name": "חלב 3%", "quantity": 1.0, "position": 1},
+        {"id": "31547", "quantity": 0},
+    ]
+
+    # Merge mode: keeps 31547 (does not send quantity=0)
+    session_merge = _make_session(
+        [
+            {"data": {"loyaltyGuest": {"shoppingList": {"items": SAMPLE_ITEMS}}}},
+            {"data": {"updateLoyaltyShoppingList": {"items": SAMPLE_ITEMS}}},
+        ]
+    )
+    api_merge = YochananofAPI(session_merge, token="tok_target")
+    await api_merge.async_sync_from(source_items, mode="merge")
+    sent_merge = session_merge.post.call_args_list[1].kwargs["json"]["variables"]["items"]
+    assert sent_merge == [
+        {"id": "31546", "quantity": 3.0, "position": 0},
+        {"name": "חלב 3%", "quantity": 1.0, "position": 1},
+    ]

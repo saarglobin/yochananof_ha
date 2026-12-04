@@ -23,6 +23,7 @@ PLATFORMS: list[Platform] = [Platform.TODO]
 SERVICE_SEARCH_PRODUCTS = "search_products"
 SERVICE_ADD_ITEM = "add_item"
 SERVICE_UPDATE_ITEM = "update_item"
+SERVICE_SYNC_LIST = "sync_list"
 
 SCHEMA_SEARCH_PRODUCTS = vol.Schema(
     {
@@ -48,6 +49,14 @@ SCHEMA_UPDATE_ITEM = vol.Schema(
         vol.Optional("name"): cv.string,
         vol.Optional("note"): cv.string,
         vol.Optional("entry_id"): cv.string,
+    }
+)
+
+SCHEMA_SYNC_LIST = vol.Schema(
+    {
+        vol.Required("source_entry_id"): cv.string,
+        vol.Required("target_entry_id"): cv.string,
+        vol.Optional("mode", default="replace"): vol.In(["replace", "merge"]),
     }
 )
 
@@ -167,6 +176,49 @@ def _async_register_services(hass: HomeAssistant) -> None:
             supports_response=SupportsResponse.OPTIONAL,
         )
 
+    if not hass.services.has_service(DOMAIN, SERVICE_SYNC_LIST):
+
+        async def handle_sync_list(call: ServiceCall) -> ServiceResponse:
+            source_id = call.data["source_entry_id"].strip()
+            target_id = call.data["target_entry_id"].strip()
+            if source_id == target_id:
+                raise ServiceValidationError("Source and target accounts must be different")
+
+            source_coordinator = _get_target_coordinator(hass, source_id)
+            target_coordinator = _get_target_coordinator(hass, target_id)
+            mode = call.data["mode"]
+
+            try:
+                source_items = await source_coordinator.api.async_get_shopping_list()
+            except YochananofAuthError as err:
+                source_coordinator.config_entry.async_start_reauth(hass)
+                raise HomeAssistantError(str(err)) from err
+            except YochananofError as err:
+                raise HomeAssistantError(str(err)) from err
+
+            source_coordinator.async_set_updated_data(source_items)
+
+            try:
+                updated = await target_coordinator.api.async_sync_from(
+                    source_items, mode=mode
+                )
+            except YochananofAuthError as err:
+                target_coordinator.config_entry.async_start_reauth(hass)
+                raise HomeAssistantError(str(err)) from err
+            except YochananofError as err:
+                raise HomeAssistantError(str(err)) from err
+
+            target_coordinator.async_set_updated_data(updated)
+            return {"items": [item.to_dict() for item in updated]}
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SYNC_LIST,
+            handle_sync_list,
+            schema=SCHEMA_SYNC_LIST,
+            supports_response=SupportsResponse.OPTIONAL,
+        )
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Yochananof from a config entry."""
@@ -198,4 +250,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_remove(DOMAIN, SERVICE_SEARCH_PRODUCTS)
         hass.services.async_remove(DOMAIN, SERVICE_ADD_ITEM)
         hass.services.async_remove(DOMAIN, SERVICE_UPDATE_ITEM)
+        hass.services.async_remove(DOMAIN, SERVICE_SYNC_LIST)
     return unload_ok

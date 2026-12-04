@@ -77,31 +77,31 @@ async def test_todo_entity_crud(hass: HomeAssistant, mock_api) -> None:
     )
     await hass.async_block_till_done()
 
-    state = hass.states.get("todo.yochananof_shopping_list")
+    state = hass.states.get("todo.yochananof_0501234567_shopping_list")
     assert state is not None
     assert state.state == "2"
 
     await hass.services.async_call(
         "todo",
         "add_item",
-        {"entity_id": "todo.yochananof_shopping_list", "item": "לחם"},
+        {"entity_id": "todo.yochananof_0501234567_shopping_list", "item": "לחם"},
         blocking=True,
     )
     mock_api.async_add_item.assert_awaited_once_with(name="לחם", note=None)
-    assert hass.states.get("todo.yochananof_shopping_list").state == "3"
+    assert hass.states.get("todo.yochananof_0501234567_shopping_list").state == "3"
 
     await hass.services.async_call(
         "todo",
         "update_item",
         {
-            "entity_id": "todo.yochananof_shopping_list",
+            "entity_id": "todo.yochananof_0501234567_shopping_list",
             "item": "1",
             "status": TodoItemStatus.COMPLETED,
         },
         blocking=True,
     )
     mock_api.async_delete_items.assert_awaited_once_with({"1"})
-    assert hass.states.get("todo.yochananof_shopping_list").state == "1"
+    assert hass.states.get("todo.yochananof_0501234567_shopping_list").state == "1"
 
 
 async def test_services_search_and_add_by_sku(hass: HomeAssistant, mock_api) -> None:
@@ -143,14 +143,16 @@ async def test_services_search_and_add_by_sku(hass: HomeAssistant, mock_api) -> 
     await hass.services.async_call(
         "todo",
         "add_item",
-        {"entity_id": "todo.yochananof_shopping_list", "item": "7290000066318"},
+        {"entity_id": "todo.yochananof_0501234567_shopping_list", "item": "7290000066318"},
         blocking=True,
     )
     mock_api.async_add_item.assert_awaited_with(sku="7290000066318", note=None)
 
-    state = hass.states.get("todo.yochananof_shopping_list")
+    state = hass.states.get("todo.yochananof_0501234567_shopping_list")
     assert "items" in state.attributes
     assert state.attributes["items"][0]["sku"] == "7290000066318"
+    assert state.attributes["yochananof_entry_id"] is not None
+    assert state.attributes["yochananof_phone"] == "0501234567"
 
     await hass.services.async_call(
         DOMAIN,
@@ -169,3 +171,38 @@ async def test_services_search_and_add_by_sku(hass: HomeAssistant, mock_api) -> 
         blocking=True,
     )
     mock_api.async_delete_items.assert_awaited_once_with({"1"})
+
+
+async def test_multi_account_sync_list(hass: HomeAssistant, mock_api) -> None:
+    """Test syncing shopping list between two configured Yochananof accounts."""
+    for phone in ("0501234567", "0549876543"):
+        r = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        r = await hass.config_entries.flow.async_configure(
+            r["flow_id"], {CONF_PHONE: phone}
+        )
+        await hass.config_entries.flow.async_configure(r["flow_id"], {"otp": "123456"})
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 2
+    src_id, tgt_id = entries[0].entry_id, entries[1].entry_id
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "sync_list",
+            {"source_entry_id": src_id, "target_entry_id": src_id},
+            blocking=True,
+        )
+
+    resp = await hass.services.async_call(
+        DOMAIN,
+        "sync_list",
+        {"source_entry_id": src_id, "target_entry_id": tgt_id, "mode": "replace"},
+        blocking=True,
+        return_response=True,
+    )
+    assert len(resp["items"]) == 2
+    mock_api.async_sync_from.assert_awaited_once()

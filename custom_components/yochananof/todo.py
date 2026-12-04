@@ -56,11 +56,12 @@ class YochananofShoppingListEntity(
         entry: ConfigEntry,
     ) -> None:
         super().__init__(coordinator)
+        self._entry = entry
         phone = entry.data[CONF_PHONE]
         self._attr_unique_id = f"{entry.entry_id}_shopping_list"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, phone)},
-            name="Yochananof",
+            name=entry.title or "Yochananof",
             manufacturer="Yochananof",
             entry_type=DeviceEntryType.SERVICE,
         )
@@ -82,9 +83,14 @@ class YochananofShoppingListEntity(
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
-        """Expose rich shopping list metadata (SKU, quantity, image, price) for the card."""
+        """Expose rich shopping list metadata (SKU, quantity, image, price) and account info."""
         items = self.coordinator.data or []
-        return {"items": [item.to_dict() for item in items]}
+        return {
+            "items": [item.to_dict() for item in items],
+            "yochananof_entry_id": self._entry.entry_id,
+            "yochananof_phone": self._entry.data.get(CONF_PHONE),
+            "yochananof_account_name": self._entry.title,
+        }
 
     def _handle_api_error(self, err: YochananofError) -> None:
         """Trigger reauth if needed and raise HomeAssistantError."""

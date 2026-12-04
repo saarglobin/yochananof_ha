@@ -1,8 +1,9 @@
 /**
  * Yochananof Shopping List Card for Home Assistant
  *
- * Provides live Yochananof catalog search (with thumbnails, brands, prices, SKUs)
- * and Smart Cart shopping list management (add, quantity +/-, check off).
+ * Provides live Yochananof catalog search (with thumbnails, brands, prices, SKUs),
+ * Smart Cart shopping list management (add, quantity +/-, check off),
+ * multi-account switching, and syncing between accounts.
  */
 
 const CARD_TAG = "yochananof-shopping-list-card";
@@ -34,15 +35,21 @@ class YochananofShoppingListCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._config = {};
     this._hass = null;
+    this._selectedEntity = null;
     this._searchResults = [];
     this._searching = false;
     this._searchError = null;
     this._dropdownOpen = false;
+    this._syncPanelOpen = false;
+    this._syncMode = "replace";
+    this._syncing = false;
+    this._statusTimer = null;
     this._debounceTimer = null;
     this._searchSeq = 0;
     this._busyIds = new Set();
     this._renderedShell = false;
     this._lastItemsJson = null;
+    this._lastAccountsSig = null;
 
     this._onDocumentClick = (ev) => {
       if (!this._dropdownOpen) return;
@@ -64,6 +71,10 @@ class YochananofShoppingListCard extends HTMLElement {
       clearTimeout(this._debounceTimer);
       this._debounceTimer = null;
     }
+    if (this._statusTimer) {
+      clearTimeout(this._statusTimer);
+      this._statusTimer = null;
+    }
   }
 
   setConfig(config) {
@@ -73,8 +84,10 @@ class YochananofShoppingListCard extends HTMLElement {
       dir: config?.dir || "rtl",
       search_limit: config?.search_limit || 8,
     };
+    this._selectedEntity = this._config.entity;
     this._ensureShell();
     this._updateHeader();
+    this._renderAccountBar(true);
     this._renderList(true);
   }
 
@@ -83,6 +96,7 @@ class YochananofShoppingListCard extends HTMLElement {
     if (!this._renderedShell) {
       this._ensureShell();
     }
+    this._renderAccountBar(false);
     this._renderList(false);
   }
 
@@ -125,10 +139,52 @@ class YochananofShoppingListCard extends HTMLElement {
     };
   }
 
+  _getAllAccounts() {
+    if (!this._hass?.states) return [];
+    const accounts = [];
+    for (const [entityId, stateObj] of Object.entries(this._hass.states)) {
+      if (!entityId.startsWith("todo.")) continue;
+      const entryId = stateObj?.attributes?.yochananof_entry_id;
+      if (!entryId) continue;
+      accounts.push({
+        entityId,
+        entryId,
+        phone: stateObj.attributes.yochananof_phone || "",
+        name:
+          stateObj.attributes.yochananof_account_name ||
+          stateObj.attributes.friendly_name ||
+          entityId,
+      });
+    }
+    accounts.sort((a, b) => a.name.localeCompare(b.name));
+    return accounts;
+  }
+
+  _getActiveEntityId() {
+    const accounts = this._getAllAccounts();
+    if (
+      this._selectedEntity &&
+      this._hass?.states?.[this._selectedEntity]
+    ) {
+      return this._selectedEntity;
+    }
+    if (this._config.entity && this._hass?.states?.[this._config.entity]) {
+      return this._config.entity;
+    }
+    if (accounts.length > 0) {
+      return accounts[0].entityId;
+    }
+    return this._config.entity || "todo.yochananof_shopping_list";
+  }
+
   _getEntityState() {
     if (!this._hass) return null;
-    const entityId = this._config.entity || "todo.yochananof_shopping_list";
-    return this._hass.states[entityId] || null;
+    return this._hass.states[this._getActiveEntityId()] || null;
+  }
+
+  _getActiveEntryId() {
+    const stateObj = this._getEntityState();
+    return stateObj?.attributes?.yochananof_entry_id || null;
   }
 
   _getItems() {
@@ -159,7 +215,7 @@ class YochananofShoppingListCard extends HTMLElement {
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          margin-bottom: 12px;
+          margin-bottom: 10px;
         }
         .title {
           font-size: 1.15rem;
@@ -169,9 +225,14 @@ class YochananofShoppingListCard extends HTMLElement {
         .meta {
           display: flex;
           align-items: center;
-          gap: 8px;
+          gap: 6px;
           font-size: 0.85rem;
           color: var(--secondary-text-color);
+        }
+        .meta-badges {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
         }
         .badge {
           background: var(--secondary-background-color, rgba(127,127,127,0.15));
@@ -179,7 +240,7 @@ class YochananofShoppingListCard extends HTMLElement {
           border-radius: 999px;
           font-weight: 500;
         }
-        .refresh-btn {
+        .icon-btn {
           border: none;
           background: transparent;
           color: var(--secondary-text-color);
@@ -193,9 +254,125 @@ class YochananofShoppingListCard extends HTMLElement {
           justify-content: center;
           padding: 0;
         }
-        .refresh-btn:hover {
+        .icon-btn:hover {
           background: var(--secondary-background-color, rgba(127,127,127,0.15));
           color: var(--primary-text-color);
+        }
+        .account-bar {
+          display: none;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 10px;
+          flex-wrap: wrap;
+        }
+        .account-bar.visible {
+          display: flex;
+        }
+        .account-select {
+          flex: 1;
+          min-width: 140px;
+          padding: 6px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(127,127,127,0.3));
+          background: var(--secondary-background-color, rgba(127,127,127,0.08));
+          color: var(--primary-text-color);
+          font-size: 0.88rem;
+          outline: none;
+        }
+        .account-select:focus {
+          border-color: var(--primary-color);
+        }
+        .sync-toggle-btn {
+          border: 1px solid var(--divider-color, rgba(127,127,127,0.3));
+          background: var(--secondary-background-color, rgba(127,127,127,0.08));
+          color: var(--primary-text-color);
+          padding: 6px 10px;
+          border-radius: 8px;
+          cursor: pointer;
+          font-size: 0.84rem;
+          font-weight: 500;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          white-space: nowrap;
+        }
+        .sync-toggle-btn:hover,
+        .sync-toggle-btn.active {
+          border-color: var(--primary-color);
+          color: var(--primary-color);
+        }
+        .sync-panel {
+          display: none;
+          margin-bottom: 12px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px solid var(--divider-color, rgba(127,127,127,0.28));
+          background: var(--secondary-background-color, rgba(127,127,127,0.07));
+        }
+        .sync-panel.open {
+          display: block;
+        }
+        .sync-panel-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-bottom: 8px;
+          font-size: 0.85rem;
+          font-weight: 600;
+        }
+        .sync-modes {
+          display: inline-flex;
+          gap: 4px;
+          background: var(--card-background-color, #fff);
+          border: 1px solid var(--divider-color, rgba(127,127,127,0.25));
+          border-radius: 999px;
+          padding: 2px;
+        }
+        .mode-btn {
+          border: none;
+          background: transparent;
+          color: var(--secondary-text-color);
+          padding: 3px 9px;
+          border-radius: 999px;
+          cursor: pointer;
+          font-size: 0.78rem;
+          font-weight: 500;
+        }
+        .mode-btn.active {
+          background: var(--primary-color);
+          color: var(--text-primary-color, #fff);
+        }
+        .sync-targets {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .sync-target-btn {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          width: 100%;
+          padding: 8px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(127,127,127,0.25));
+          background: var(--card-background-color, #fff);
+          color: var(--primary-text-color);
+          cursor: pointer;
+          font-size: 0.88rem;
+          text-align: start;
+        }
+        .sync-target-btn:hover:not(:disabled) {
+          border-color: var(--primary-color);
+        }
+        .sync-target-btn:disabled {
+          opacity: 0.55;
+          cursor: default;
+        }
+        .sync-cta {
+          color: var(--primary-color);
+          font-weight: 600;
+          font-size: 0.82rem;
         }
         .search-wrap {
           position: relative;
@@ -418,14 +595,23 @@ class YochananofShoppingListCard extends HTMLElement {
           color: var(--secondary-text-color);
           font-size: 0.9rem;
         }
-        .error-banner {
-          color: var(--error-color, #db4437);
+        .banner {
           font-size: 0.85rem;
           margin-bottom: 8px;
+          padding: 6px 10px;
+          border-radius: 8px;
           display: none;
         }
-        .error-banner.visible {
+        .banner.visible {
           display: block;
+        }
+        .banner.error {
+          color: var(--error-color, #db4437);
+          background: rgba(219, 68, 55, 0.1);
+        }
+        .banner.success {
+          color: var(--success-color, #2e7d32);
+          background: rgba(46, 125, 50, 0.12);
         }
       </style>
       <ha-card>
@@ -434,10 +620,18 @@ class YochananofShoppingListCard extends HTMLElement {
             <h2 class="title"></h2>
             <div class="meta">
               <span class="meta-badges"></span>
-              <button type="button" class="refresh-btn" title="רענן רשימה">↻</button>
+              <button type="button" class="icon-btn refresh-btn" title="רענן רשימה">↻</button>
             </div>
           </div>
-          <div class="error-banner"></div>
+          <div class="account-bar">
+            <select class="account-select" aria-label="בחר חשבון"></select>
+            <button type="button" class="sync-toggle-btn" title="סנכרן רשימה לחשבון אחר">
+              <span>⇄</span>
+              <span>סנכרן לחשבון אחר</span>
+            </button>
+          </div>
+          <div class="sync-panel"></div>
+          <div class="banner"></div>
           <div class="search-wrap">
             <div class="search-box">
               <input
@@ -459,12 +653,42 @@ class YochananofShoppingListCard extends HTMLElement {
     this._titleEl = this.shadowRoot.querySelector(".title");
     this._metaEl = this.shadowRoot.querySelector(".meta-badges");
     this._refreshBtn = this.shadowRoot.querySelector(".refresh-btn");
-    this._errorEl = this.shadowRoot.querySelector(".error-banner");
+    this._accountBar = this.shadowRoot.querySelector(".account-bar");
+    this._accountSelect = this.shadowRoot.querySelector(".account-select");
+    this._syncToggleBtn = this.shadowRoot.querySelector(".sync-toggle-btn");
+    this._syncPanel = this.shadowRoot.querySelector(".sync-panel");
+    this._bannerEl = this.shadowRoot.querySelector(".banner");
     this._searchWrap = this.shadowRoot.querySelector(".search-wrap");
     this._inputEl = this.shadowRoot.querySelector(".search-input");
     this._clearBtn = this.shadowRoot.querySelector(".search-clear");
     this._dropdownEl = this.shadowRoot.querySelector(".dropdown");
     this._listEl = this.shadowRoot.querySelector(".list");
+
+    this._refreshBtn.addEventListener("click", async () => {
+      if (!this._hass) return;
+      this._showBanner(null);
+      try {
+        await this._hass.callService("homeassistant", "update_entity", {
+          entity_id: this._getActiveEntityId(),
+        });
+      } catch (err) {
+        this._showBanner(err?.message || "שגיאה ברענון הרשימה", "error");
+      }
+    });
+
+    this._accountSelect.addEventListener("change", () => {
+      this._selectedEntity = this._accountSelect.value;
+      this._syncPanelOpen = false;
+      this._syncToggleBtn.classList.remove("active");
+      this._renderSyncPanel();
+      this._renderList(true);
+    });
+
+    this._syncToggleBtn.addEventListener("click", () => {
+      this._syncPanelOpen = !this._syncPanelOpen;
+      this._syncToggleBtn.classList.toggle("active", this._syncPanelOpen);
+      this._renderSyncPanel();
+    });
 
     this._inputEl.addEventListener("input", () => this._onSearchInput());
     this._inputEl.addEventListener("focus", () => {
@@ -498,18 +722,6 @@ class YochananofShoppingListCard extends HTMLElement {
       this._inputEl.focus();
     });
 
-    this._refreshBtn.addEventListener("click", async () => {
-      if (!this._hass) return;
-      this._showError(null);
-      try {
-        await this._hass.callService("homeassistant", "update_entity", {
-          entity_id: this._config.entity || "todo.yochananof_shopping_list",
-        });
-      } catch (err) {
-        this._showError(err?.message || "שגיאה ברענון הרשימה");
-      }
-    });
-
     this._updateHeader();
   }
 
@@ -519,14 +731,130 @@ class YochananofShoppingListCard extends HTMLElement {
     this._titleEl.textContent = this._config.title ?? "יוחננוף - רשימת קניות";
   }
 
-  _showError(msg) {
-    if (!this._errorEl) return;
+  _showBanner(msg, type = "error", autoClearMs = 0) {
+    if (!this._bannerEl) return;
+    if (this._statusTimer) {
+      clearTimeout(this._statusTimer);
+      this._statusTimer = null;
+    }
     if (msg) {
-      this._errorEl.textContent = msg;
-      this._errorEl.classList.add("visible");
+      this._bannerEl.textContent = msg;
+      this._bannerEl.className = `banner visible ${type}`;
+      if (autoClearMs > 0) {
+        this._statusTimer = setTimeout(() => this._showBanner(null), autoClearMs);
+      }
     } else {
-      this._errorEl.textContent = "";
-      this._errorEl.classList.remove("visible");
+      this._bannerEl.textContent = "";
+      this._bannerEl.className = "banner";
+    }
+  }
+
+  _renderAccountBar(force) {
+    if (!this._accountBar || !this._hass) return;
+    const accounts = this._getAllAccounts();
+    const activeEntityId = this._getActiveEntityId();
+    const sig = JSON.stringify(accounts) + "|" + activeEntityId;
+    if (!force && sig === this._lastAccountsSig) return;
+    this._lastAccountsSig = sig;
+
+    const multi = accounts.length >= 2;
+    this._accountBar.classList.toggle("visible", multi);
+    if (!multi) {
+      this._syncPanelOpen = false;
+      this._syncToggleBtn.classList.remove("active");
+      this._renderSyncPanel();
+      return;
+    }
+
+    this._accountSelect.innerHTML = accounts
+      .map(
+        (acc) =>
+          `<option value="${escapeHtml(acc.entityId)}"${
+            acc.entityId === activeEntityId ? " selected" : ""
+          }>${escapeHtml(acc.name)}</option>`
+      )
+      .join("");
+
+    if (this._syncPanelOpen) {
+      this._renderSyncPanel();
+    }
+  }
+
+  _renderSyncPanel() {
+    if (!this._syncPanel) return;
+    if (!this._syncPanelOpen) {
+      this._syncPanel.classList.remove("open");
+      return;
+    }
+
+    const activeEntryId = this._getActiveEntryId();
+    const others = this._getAllAccounts().filter(
+      (acc) => acc.entryId !== activeEntryId
+    );
+    if (others.length === 0) {
+      this._syncPanel.classList.remove("open");
+      return;
+    }
+
+    this._syncPanel.classList.add("open");
+    this._syncPanel.innerHTML = `
+      <div class="sync-panel-header">
+        <span>בחר חשבון יעד לסנכרון:</span>
+        <div class="sync-modes">
+          <button type="button" class="mode-btn${this._syncMode === "replace" ? " active" : ""}" data-mode="replace">החלף</button>
+          <button type="button" class="mode-btn${this._syncMode === "merge" ? " active" : ""}" data-mode="merge">מזג</button>
+        </div>
+      </div>
+      <div class="sync-targets">
+        ${others
+          .map(
+            (acc) => `
+              <button type="button" class="sync-target-btn" data-entry-id="${escapeHtml(acc.entryId)}" data-name="${escapeHtml(acc.name)}"${this._syncing ? " disabled" : ""}>
+                <span>${escapeHtml(acc.name)}</span>
+                <span class="sync-cta">${this._syncing ? "מסנכרן..." : "סנכרן ⇄"}</span>
+              </button>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+
+    this._syncPanel.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._syncMode = btn.dataset.mode;
+        this._renderSyncPanel();
+      });
+    });
+
+    this._syncPanel.querySelectorAll(".sync-target-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._syncToAccount(btn.dataset.entryId, btn.dataset.name);
+      });
+    });
+  }
+
+  async _syncToAccount(targetEntryId, targetName) {
+    const sourceEntryId = this._getActiveEntryId();
+    if (!this._hass || !sourceEntryId || !targetEntryId || this._syncing) return;
+
+    this._syncing = true;
+    this._showBanner(null);
+    this._renderSyncPanel();
+
+    try {
+      await this._hass.callService("yochananof", "sync_list", {
+        source_entry_id: sourceEntryId,
+        target_entry_id: targetEntryId,
+        mode: this._syncMode,
+      });
+      this._syncPanelOpen = false;
+      this._syncToggleBtn.classList.remove("active");
+      this._showBanner(`הרשימה סונכרנה אל ${targetName}`, "success", 3500);
+    } catch (err) {
+      this._showBanner(err?.message || "שגיאה בסנכרון הרשימה", "error");
+    } finally {
+      this._syncing = false;
+      this._renderSyncPanel();
     }
   }
 
@@ -654,27 +982,31 @@ class YochananofShoppingListCard extends HTMLElement {
 
   async _addProduct(product) {
     if (!this._hass) return;
-    this._showError(null);
+    this._showBanner(null);
     this._dropdownOpen = false;
     this._inputEl.value = "";
     this._clearBtn.classList.remove("visible");
     this._searchResults = [];
     this._renderDropdown();
 
+    const data = {
+      sku: product.sku,
+      name: product.name,
+      quantity: 1,
+    };
+    const entryId = this._getActiveEntryId();
+    if (entryId) data.entry_id = entryId;
+
     try {
-      await this._hass.callService("yochananof", "add_item", {
-        sku: product.sku,
-        name: product.name,
-        quantity: 1,
-      });
+      await this._hass.callService("yochananof", "add_item", data);
     } catch (err) {
-      this._showError(err?.message || "שגיאה בהוספת מוצר");
+      this._showBanner(err?.message || "שגיאה בהוספת מוצר", "error");
     }
   }
 
   async _addFreeText(text) {
     if (!this._hass) return;
-    this._showError(null);
+    this._showBanner(null);
     this._dropdownOpen = false;
     this._inputEl.value = "";
     this._clearBtn.classList.remove("visible");
@@ -683,25 +1015,33 @@ class YochananofShoppingListCard extends HTMLElement {
 
     const isBarcode = /^\d{6,14}$/.test(text);
     const data = isBarcode ? { sku: text, quantity: 1 } : { name: text, quantity: 1 };
+    const entryId = this._getActiveEntryId();
+    if (entryId) data.entry_id = entryId;
+
     try {
       await this._hass.callService("yochananof", "add_item", data);
     } catch (err) {
-      this._showError(err?.message || "שגיאה בהוספת פריט");
+      this._showBanner(err?.message || "שגיאה בהוספת פריט", "error");
     }
   }
 
   async _updateQty(itemId, newQty) {
     if (!this._hass || this._busyIds.has(itemId)) return;
-    this._showError(null);
+    this._showBanner(null);
     this._busyIds.add(itemId);
     this._renderList(true);
+
+    const data = {
+      item_id: String(itemId),
+      quantity: Math.max(0, newQty),
+    };
+    const entryId = this._getActiveEntryId();
+    if (entryId) data.entry_id = entryId;
+
     try {
-      await this._hass.callService("yochananof", "update_item", {
-        item_id: String(itemId),
-        quantity: Math.max(0, newQty),
-      });
+      await this._hass.callService("yochananof", "update_item", data);
     } catch (err) {
-      this._showError(err?.message || "שגיאה בעדכון כמות");
+      this._showBanner(err?.message || "שגיאה בעדכון כמות", "error");
     } finally {
       this._busyIds.delete(itemId);
       this._renderList(true);
@@ -711,15 +1051,16 @@ class YochananofShoppingListCard extends HTMLElement {
   _renderList(force) {
     if (!this._listEl || !this._hass) return;
 
+    const entityId = this._getActiveEntityId();
     const stateObj = this._getEntityState();
     if (!stateObj) {
       this._metaEl.innerHTML = "";
-      this._listEl.innerHTML = `<div class="empty">הישות ${escapeHtml(this._config.entity)} לא נמצאה</div>`;
+      this._listEl.innerHTML = `<div class="empty">הישות ${escapeHtml(entityId)} לא נמצאה</div>`;
       return;
     }
 
     const items = this._getItems();
-    const sig = JSON.stringify(items) + "|" + Array.from(this._busyIds).join(",");
+    const sig = entityId + "|" + JSON.stringify(items) + "|" + Array.from(this._busyIds).join(",");
     if (!force && sig === this._lastItemsJson) return;
     this._lastItemsJson = sig;
 

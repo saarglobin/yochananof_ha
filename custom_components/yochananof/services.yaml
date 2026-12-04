@@ -100,3 +100,30 @@ update_item:
       required: false
       selector:
         text:
+
+sync_list:
+  name: Sync shopping list to another account
+  description: Copy or merge the shopping list from one configured Yochananof account to another.
+  fields:
+    source_entry_id:
+      name: Source account entry ID
+      description: Config entry ID of the account to copy items from.
+      required: true
+      selector:
+        text:
+    target_entry_id:
+      name: Target account entry ID
+      description: Config entry ID of the account to sync items into.
+      required: true
+      selector:
+        text:
+    mode:
+      name: Sync mode
+      description: "'replace' mirrors the source list exactly (removing items not in source); 'merge' adds/updates items without removing extra items on the target."
+      required: false
+      default: replace
+      selector:
+        select:
+          options:
+            - replace
+            - merge
